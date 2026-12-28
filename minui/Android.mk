@@ -51,7 +51,7 @@ ifeq ($(TW_NEW_ION_HEAP), true)
 endif
 
 LOCAL_STATIC_LIBRARIES += libpng
-ifneq ($(wildcard external/libdrm/Android.common.mk),)
+ifneq ($(wildcard external/libdrm/Android.common.mk external/libdrm/Android.bp),)
 LOCAL_WHOLE_STATIC_LIBRARIES += libdrm_platform
 else
 LOCAL_WHOLE_STATIC_LIBRARIES += libdrm
@@ -97,7 +97,7 @@ else
 endif
 
 ifneq ($(TW_BRIGHTNESS_PATH),)
-  LOCAL_CFLAGS += -DTW_BRIGHTNESS_PATH=\"$(TW_BRIGHTNESS_PATH)\"
+  LOCAL_CFLAGS += -DTW_BRIGHTNESS_PATH=\"$(subst ",,$(TW_BRIGHTNESS_PATH))\"
 endif
 ifneq ($(TW_MAX_BRIGHTNESS),)
   LOCAL_CFLAGS += -DTW_MAX_BRIGHTNESS=$(TW_MAX_BRIGHTNESS)
