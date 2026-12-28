@@ -33,15 +33,15 @@ MinuiBackendFbdev::MinuiBackendFbdev() : gr_draw(nullptr), fb_fd(-1) {}
 void MinuiBackendFbdev::Blank(bool blank) {
 #if defined(TW_NO_SCREEN_BLANK) && defined(TW_BRIGHTNESS_PATH) && defined(TW_MAX_BRIGHTNESS)
     int fd;
-    char brightness[4];
-    snprintf(brightness, 4, "%03d", TW_MAX_BRIGHTNESS/2);
+    char brightness[16];
+    int len = snprintf(brightness, sizeof(brightness), "%d", blank ? 0 : TW_MAX_BRIGHTNESS/2);
 
     fd = open(TW_BRIGHTNESS_PATH, O_RDWR);
     if (fd < 0) {
         perror("cannot open LCD backlight");
         return;
     }
-    write(fd, blank ? "000" : brightness, 3);
+    write(fd, brightness, len);
     close(fd);
 #else
     int ret;

@@ -63,15 +63,15 @@ static void fbdev_blank(minui_backend* backend __unused, bool blank)
 {
 #if defined(TW_NO_SCREEN_BLANK) && defined(TW_BRIGHTNESS_PATH) && defined(TW_MAX_BRIGHTNESS)
     int fd;
-    char brightness[4];
-    snprintf(brightness, 4, "%03d", TW_MAX_BRIGHTNESS/2);
+    char brightness[16];
+    int len = snprintf(brightness, sizeof(brightness), "%d", blank ? 0 : TW_MAX_BRIGHTNESS/2);
 
     fd = open(TW_BRIGHTNESS_PATH, O_RDWR);
     if (fd < 0) {
         perror("cannot open LCD backlight");
         return;
     }
-    write(fd, blank ? "000" : brightness, 3);
+    write(fd, brightness, len);
     close(fd);
 
 #ifdef TW_SECONDARY_BRIGHTNESS_PATH
@@ -80,7 +80,7 @@ static void fbdev_blank(minui_backend* backend __unused, bool blank)
         perror("cannot open LCD backlight 2");
         return;
     }
-    write(fd, blank ? "000" : brightness, 3);
+    write(fd, brightness, len);
     close(fd);
 #endif
 #else
