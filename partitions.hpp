@@ -191,6 +191,7 @@ private:
 	bool Flash_Sparse_Image(const string& Filename);                          // Flashes a sparse image using simg2img
 	bool Flash_Image_FI(const string& Filename, ProgressTracking *progress);  // Flashes an image to the partition using flash_image for mtd nand
 	void ExcludeAll(const string& path);                                      // Adds an exclusion for path to both the backup and wipe exclusion lists
+	bool Is_Image_Mounted();                                                  // Checks if the read-only backing image for an overlay partition is mounted
 
 private:
 	bool Can_Be_Mounted;                                                      // Indicates that the partition can be mounted
@@ -244,6 +245,9 @@ private:
 	bool Mount_Read_Only;                                                     // Only mount this partition as read-only
 	bool Is_Adopted_Storage;                                                  // Indicates that this partition is for adopted storage (android_expand)
 	bool SlotSelect;                                                          // Partition has A/B slots
+	string Overlay_Path;                                                      // Directory on another partition holding upper/ and work/ for overlayfs
+	string Overlay_Lower;                                                     // Optional subdirectory inside the read-only image mount used as lowerdir
+	string Overlay_Image_Mount_Point;                                         // Read-only mount point for the backing image (e.g. /system_image)
 	TWExclude backup_exclusions;                                              // Exclusions for file based backups
 	TWExclude wipe_exclusions;                                                // Exclusions for file based wipes (data/media devices only)
 
@@ -340,6 +344,7 @@ public:
 	void read_uevent();                                                       // Reads uevent data into a buffer
 	void close_uevent();                                                      // Closes the uevent netlink socket
 	void Add_Partition(TWPartition* Part);                                    // Adds a new partition to the Partitions vector
+	void UnMount_Overlays_On(const string& Mount_Point);                      // Unmounts any overlay partitions whose upperdir lives on Mount_Point
 
 private:
 	void Setup_Settings_Storage_Partition(TWPartition* Part);                 // Sets up settings storage

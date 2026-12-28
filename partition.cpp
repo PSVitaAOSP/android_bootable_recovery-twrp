@@ -156,6 +156,8 @@ enum TW_FSTAB_FLAGS {
 	TWFLAG_VOLDMANAGED,
 	TWFLAG_FORMATTABLE,
 	TWFLAG_RESIZE,
+	TWFLAG_OVERLAY,
+	TWFLAG_OVERLAYLOWER,
 };
 
 /* Flags without a trailing '=' are considered dual format flags and can be
@@ -198,6 +200,8 @@ const struct flag_list tw_flags[] = {
 	{ "voldmanaged=",           TWFLAG_VOLDMANAGED },
 	{ "formattable",            TWFLAG_FORMATTABLE },
 	{ "resize",                 TWFLAG_RESIZE },
+	{ "overlay=",               TWFLAG_OVERLAY },
+	{ "overlaylower=",          TWFLAG_OVERLAYLOWER },
 	{ 0,                        0 },
 };
 
@@ -261,6 +265,9 @@ TWPartition::TWPartition() {
 	Is_Adopted_Storage = false;
 	Adopted_GUID = "";
 	SlotSelect = false;
+	Overlay_Path = "";
+	Overlay_Lower = "";
+	Overlay_Image_Mount_Point = "";
 }
 
 TWPartition::~TWPartition(void) {
@@ -888,6 +895,13 @@ void TWPartition::Apply_TW_Flag(const unsigned flag, const char* str, const bool
 		case TWFLAG_ALTDEVICE:
 			Alternate_Block_Device = str;
 			break;
+		case TWFLAG_OVERLAY:
+			Overlay_Path = str;
+			Overlay_Image_Mount_Point = Mount_Point + "_image";
+			break;
+		case TWFLAG_OVERLAYLOWER:
+			Overlay_Lower = str;
+			break;
 		default:
 			// Should not get here
 			LOGINFO("Flag identified for processing, but later unmatched: %i\n", flag);
@@ -1335,6 +1349,22 @@ bool TWPartition::Is_Mounted(void) {
 	return ret;
 }
 
+bool TWPartition::Is_Image_Mounted(void) {
+	if (Overlay_Image_Mount_Point.empty())
+		return false;
+
+	struct stat st1, st2;
+	string test_path;
+
+	test_path = Overlay_Image_Mount_Point + "/.";
+	if (stat(test_path.c_str(), &st1) != 0) return false;
+
+	test_path = Overlay_Image_Mount_Point + "/../.";
+	if (stat(test_path.c_str(), &st2) != 0) return false;
+
+	return (st1.st_dev != st2.st_dev);
+}
+
 bool TWPartition::Is_File_System_Writable(void) {
 	if (!Is_File_System(Current_File_System) || !Is_Mounted())
 		return false;
@@ -1445,6 +1475,58 @@ bool TWPartition::Mount(bool Display_Error) {
 	if (Current_File_System == "exfat" && TWFunc::Path_Exists("/sys/module/texfat"))
 		mount_fs = "texfat";
 
+	if (!Overlay_Path.empty()) {
+		if (!Make_Dir(Overlay_Image_Mount_Point, Display_Error))
+			return false;
+
+		unsigned long ro_flags = flags | MS_RDONLY;
+		if (!Is_Image_Mounted()) {
+			if (mount(Actual_Block_Device.c_str(), Overlay_Image_Mount_Point.c_str(), mount_fs.c_str(), ro_flags, Mount_Options.c_str()) != 0 &&
+				mount(Actual_Block_Device.c_str(), Overlay_Image_Mount_Point.c_str(), mount_fs.c_str(), ro_flags, NULL) != 0) {
+				if (!Removable && Display_Error)
+					gui_msg(Msg(msg::kError, "fail_mount=Failed to mount '{1}' ({2})")(Overlay_Image_Mount_Point)(strerror(errno)));
+				else
+					LOGINFO("Unable to mount '%s'\n", Overlay_Image_Mount_Point.c_str());
+				LOGINFO("Actual block device: '%s', current file system: '%s'\n", Actual_Block_Device.c_str(), Current_File_System.c_str());
+				return false;
+			}
+		}
+
+		TWPartition* backing = PartitionManager.Find_Partition_By_Path(Overlay_Path);
+		if (backing != NULL && !backing->Mount(Display_Error)) {
+			umount(Overlay_Image_Mount_Point.c_str());
+			return false;
+		}
+
+		string lower = Overlay_Image_Mount_Point + Overlay_Lower;
+		string upper = Overlay_Path + "/upper";
+		string work = Overlay_Path + "/work";
+
+		if (!TWFunc::Recursive_Mkdir(upper) || !TWFunc::Recursive_Mkdir(work)) {
+			if (Display_Error)
+				gui_msg(Msg(msg::kError, "fail_mount=Failed to mount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+			else
+				LOGINFO("Unable to create overlay directories under '%s'\n", Overlay_Path.c_str());
+			umount(Overlay_Image_Mount_Point.c_str());
+			return false;
+		}
+
+		string ovl_opts = "lowerdir=" + lower + ",upperdir=" + upper + ",workdir=" + work;
+		unsigned long ovl_flags = Mount_Read_Only ? MS_RDONLY : 0;
+		if (mount("overlay", Mount_Point.c_str(), "overlay", ovl_flags, ovl_opts.c_str()) != 0) {
+			if (Display_Error)
+				gui_msg(Msg(msg::kError, "fail_mount=Failed to mount '{1}' ({2})")(Mount_Point)(strerror(errno)));
+			else
+				LOGINFO("Unable to mount overlay '%s' (%s): %s\n", Mount_Point.c_str(), ovl_opts.c_str(), strerror(errno));
+			umount(Overlay_Image_Mount_Point.c_str());
+			return false;
+		}
+
+		if (Removable)
+			Update_Size(Display_Error);
+		return true;
+	}
+
 	if (!exfat_mounted &&
 		mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, Mount_Options.c_str()) != 0 &&
 		mount(Actual_Block_Device.c_str(), Mount_Point.c_str(), mount_fs.c_str(), flags, NULL) != 0) {
@@ -1490,6 +1572,8 @@ bool TWPartition::UnMount(bool Display_Error) {
 		if (never_unmount_system == 1 && Mount_Point == "/system")
 			return true; // Never unmount system if you're not supposed to unmount it
 
+		PartitionManager.UnMount_Overlays_On(Mount_Point);
+
 		if (Is_Storage && MTP_Storage_ID > 0)
 			PartitionManager.Remove_MTP_Storage(MTP_Storage_ID);
 
@@ -1504,9 +1588,13 @@ bool TWPartition::UnMount(bool Display_Error) {
 				LOGINFO("Unable to unmount '%s'\n", Mount_Point.c_str());
 			return false;
 		} else {
+			if (!Overlay_Image_Mount_Point.empty() && Is_Image_Mounted())
+				umount(Overlay_Image_Mount_Point.c_str());
 			return true;
 		}
 	} else {
+		if (!Overlay_Image_Mount_Point.empty() && Is_Image_Mounted())
+			umount(Overlay_Image_Mount_Point.c_str());
 		return true;
 	}
 }

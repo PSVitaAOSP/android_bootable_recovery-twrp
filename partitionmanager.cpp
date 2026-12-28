@@ -259,6 +259,15 @@ int TWPartitionManager::Process_Fstab(string Fstab_Filename, bool Display_Error)
 		if (!settings_partition)
 			LOGERR("Unable to locate storage partition for storing settings file.\n");
 	}
+	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
+		if (!(*iter)->Overlay_Path.empty()) {
+			TWPartition* backing = Find_Partition_By_Path((*iter)->Overlay_Path);
+			if (backing != NULL) {
+				LOGINFO("Excluding overlay path '%s' from '%s' wipe\n", (*iter)->Overlay_Path.c_str(), backing->Mount_Point.c_str());
+				backing->wipe_exclusions.add_absolute_dir((*iter)->Overlay_Path);
+			}
+		}
+	}
 	if (!Write_Fstab()) {
 		if (Display_Error)
 			LOGERR("Error creating fstab\n");
@@ -326,8 +335,19 @@ int TWPartitionManager::Write_Fstab(void) {
 	}
 	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
 		if ((*iter)->Can_Be_Mounted) {
-			Line = (*iter)->Actual_Block_Device + " " + (*iter)->Mount_Point + " " + (*iter)->Current_File_System + " rw 0 0\n";
-			fputs(Line.c_str(), fp);
+			if (!(*iter)->Overlay_Path.empty()) {
+				string lower = (*iter)->Overlay_Image_Mount_Point + (*iter)->Overlay_Lower;
+				string upper = (*iter)->Overlay_Path + "/upper";
+				string work = (*iter)->Overlay_Path + "/work";
+				Line = (*iter)->Actual_Block_Device + " " + (*iter)->Overlay_Image_Mount_Point + " " + (*iter)->Current_File_System + " ro 0 0\n";
+				fputs(Line.c_str(), fp);
+				Line = "overlay " + (*iter)->Mount_Point + " overlay lowerdir=" + lower + ",upperdir=" + upper + ",workdir=" + work + " 0 0\n";
+				fputs(Line.c_str(), fp);
+			} else {
+				string mode = ((*iter)->Mount_Read_Only || ((*iter)->Mount_Flags & MS_RDONLY)) ? "ro" : "rw";
+				Line = (*iter)->Actual_Block_Device + " " + (*iter)->Mount_Point + " " + (*iter)->Current_File_System + " " + mode + " 0 0\n";
+				fputs(Line.c_str(), fp);
+			}
 		}
 		// Handle subpartition tracking
 		if ((*iter)->Is_SubPartition) {
@@ -467,6 +487,9 @@ void TWPartitionManager::Output_Partition(TWPartition* Part) {
 		printf("   Mount_Flags: %i, Mount_Options: %s\n", Part->Mount_Flags, Part->Mount_Options.c_str());
 	if (Part->MTP_Storage_ID)
 		printf("   MTP_Storage_ID: %i\n", Part->MTP_Storage_ID);
+	if (!Part->Overlay_Path.empty())
+		printf("   Overlay_Path: %s, Overlay_Lower: %s, Overlay_Image_Mount_Point: %s\n",
+			Part->Overlay_Path.c_str(), Part->Overlay_Lower.c_str(), Part->Overlay_Image_Mount_Point.c_str());
 	printf("\n");
 }
 
@@ -1866,6 +1889,16 @@ void TWPartitionManager::UnMount_Main_Partitions(void) {
 
 	if (Boot_Partition != NULL && Boot_Partition->Can_Be_Mounted)
 		Boot_Partition->UnMount(true);
+}
+
+void TWPartitionManager::UnMount_Overlays_On(const string& Mount_Point) {
+	std::vector<TWPartition*>::iterator iter;
+	for (iter = Partitions.begin(); iter != Partitions.end(); iter++) {
+		if (!(*iter)->Overlay_Path.empty() && TWFunc::Get_Root_Path((*iter)->Overlay_Path) == Mount_Point) {
+			if ((*iter)->Is_Mounted())
+				(*iter)->UnMount(false);
+		}
+	}
 }
 
 int TWPartitionManager::Partition_SDCard(void) {
